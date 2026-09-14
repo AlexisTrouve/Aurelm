@@ -18,7 +18,14 @@ defaults:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # 🔴 RUNNER DÉDIÉ (15/09/2026). `ubuntu-latest` était servi par `vps142-global`, un runner
+    # exécuté sous `debian` (NOPASSWD:ALL + groupe docker) : un push y était root sur VPS142. Et ce
+    # job n'y a JAMAIS abouti (213 exécutions, 213 échecs) : il mourait juste après le checkout,
+    # dans le conteneur, avant la moindre étape Flutter. Il tourne désormais sur l'hôte, sous le
+    # runner dédié `aurelm-runner-hote` — ni sudo, ni docker, /home invisible. `flutter-action`
+    # installe le SDK dans le cache du runner, sans privilège.
+    # ⚠️ Les deux workflows `windows-2022` n'ont, eux, jamais eu de runner : inchangés.
+    runs-on: aurelm-host
 
     steps:
     - uses: actions/checkout@v4
