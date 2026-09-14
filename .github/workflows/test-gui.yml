@@ -19,23 +19,48 @@ defaults:
 jobs:
   test:
     # 🔴 RUNNER DÉDIÉ (15/09/2026). `ubuntu-latest` était servi par `vps142-global`, un runner
-    # exécuté sous `debian` (NOPASSWD:ALL + groupe docker) : un push y était root sur VPS142. Et ce
-    # job n'y a JAMAIS abouti (213 exécutions, 213 échecs) : il mourait juste après le checkout,
-    # dans le conteneur, avant la moindre étape Flutter. Il tourne désormais sur l'hôte, sous le
-    # runner dédié `aurelm-runner-hote` — ni sudo, ni docker, /home invisible. `flutter-action`
-    # installe le SDK dans le cache du runner, sans privilège.
+    # exécuté sous `debian` (NOPASSWD:ALL + groupe docker) : un push y était root sur VPS142. Ce job
+    # n'y a JAMAIS abouti (213 exécutions, 213 échecs). Il tourne désormais sur l'hôte, sous le
+    # runner dédié `aurelm-runner-hote` — ni sudo, ni docker, /home invisible.
+    # (La cause des échecs n'était PAS le conteneur, comme l'affirmait d'abord ce commentaire : le
+    # mode hôte a reproduit la panne à l'identique. Voir l'étape « Setup Flutter » ci-dessous.)
     # ⚠️ Les deux workflows `windows-2022` n'ont, eux, jamais eu de runner : inchangés.
     runs-on: aurelm-host
 
     steps:
     - uses: actions/checkout@v4
 
-    - name: Setup Flutter
-      uses: subosito/flutter-action@v2
-      with:
-        flutter-version: '3.27.4'
-        channel: 'stable'
-        cache: true
+    # 🔴 PAS `subosito/flutter-action` SUR CE RUNNER — deux causes MESURÉES dans son journal :
+    #   1. elle embarque `actions/cache@v5`, déclaré `runs.using: node24`, que act_runner v0.2.11
+    #      refuse (« must be one of [composite docker node12 node16 node20 go], got node24 »).
+    #      L'étape ne se charge même pas et le job meurt SANS une ligne d'échec. `cache: false`
+    #      n'y changerait rien : act lit l'action imbriquée dès la phase `pre`, avant son `if`.
+    #   2. act annonce `runner.arch = amd64` là où GitHub dit `X64` ; l'action ne trouve alors
+    #      aucune version (« Unable to determine Flutter version … architecture: amd64 »).
+    # On installe donc le SDK soi-même : MÊME version qu'avant (3.27.4 stable), archive désignée par
+    # le manifeste officiel et VÉRIFIÉE par son sha256 avant extraction, dans le home du runner où
+    # elle survit d'une exécution à l'autre — c'est le cache que `cache: true` promettait.
+    - name: Setup Flutter (SDK épinglé, empreinte vérifiée)
+      env:
+        FLUTTER_VERSION: '3.27.4'
+      run: |
+        set -euo pipefail
+        SDK="$HOME/flutter-sdk/$FLUTTER_VERSION"
+        if [ ! -x "$SDK/flutter/bin/flutter" ]; then
+          MANIFESTE=$(curl -fsSL --retry 5 https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json)
+          BASE_URL=$(printf '%s' "$MANIFESTE" | jq -r .base_url)
+          ENTREE=$(printf '%s' "$MANIFESTE" | jq -r --arg v "$FLUTTER_VERSION" \
+            '[.releases[] | select(.version==$v and .channel=="stable" and ((.dart_sdk_arch // "x64")=="x64"))][0] | "\(.archive) \(.sha256)"')
+          ARCHIVE=${ENTREE% *}; EMPREINTE=${ENTREE#* }
+          [ -n "$ARCHIVE" ] && [ "$ARCHIVE" != null ] || { echo "::error::Flutter $FLUTTER_VERSION absent du manifeste"; exit 1; }
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/flutter.tar.xz" "$BASE_URL/$ARCHIVE"
+          echo "$EMPREINTE  $RUNNER_TEMP/flutter.tar.xz" | sha256sum -c -
+          rm -rf "$SDK" && mkdir -p "$SDK"
+          tar -xJf "$RUNNER_TEMP/flutter.tar.xz" -C "$SDK"
+          rm -f "$RUNNER_TEMP/flutter.tar.xz"
+        fi
+        echo "$SDK/flutter/bin" >> "$GITHUB_PATH"
+        "$SDK/flutter/bin/flutter" --version
 
     - name: Get Dependencies
       run: flutter pub get
