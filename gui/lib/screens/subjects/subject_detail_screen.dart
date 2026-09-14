@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/database.dart';
 import '../../providers/subject_provider.dart';
-import '../../providers/civilization_provider.dart';
 import '../../providers/favorites_provider.dart';
 import '../../providers/database_provider.dart';
 import '../../models/subject_with_details.dart';

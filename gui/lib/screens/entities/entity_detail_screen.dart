@@ -7,7 +7,6 @@ import 'package:go_router/go_router.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/database.dart'; // AliasRow, RelationRow
-import '../../data/daos/entity_dao.dart';
 import '../../data/daos/relation_dao.dart'; // RelationWithNames
 import '../../providers/entity_provider.dart';
 import '../../providers/civilization_provider.dart';

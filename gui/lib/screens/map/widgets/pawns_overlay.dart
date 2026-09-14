@@ -125,16 +125,6 @@ class PawnsOverlay extends ConsumerWidget {
       );
     }).toList();
   }
-
-  Offset _cellCenter(int q, int r) {
-    if (gridType == 'hex') {
-      return Offset(
-        cellSize * sqrt(3) * (q + (r % 2) * 0.5),
-        cellSize * 1.5 * r,
-      );
-    }
-    return Offset(q * cellSize + cellSize / 2, r * cellSize + cellSize / 2);
-  }
 }
 
 // ---------------------------------------------------------------------------

@@ -5,8 +5,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../../data/database.dart';
 import '../../../models/map_with_details.dart';
-import '../../../models/cell_linked_entity.dart';
-import '../../../models/cell_linked_subject.dart';
 import '../../../models/entity_with_details.dart';
 import '../../../models/subject_with_details.dart';
 import '../../../providers/map_provider.dart';

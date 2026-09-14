@@ -3,7 +3,6 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../map_drag_types.dart';
-import 'grid_painter.dart';
 
 /// Single drop overlay — one DragTarget<Object> per cell, handles both
 /// asset drops (MapAssetDrag) and pawn moves (MapPawnDrag) without conflict.

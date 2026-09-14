@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 
 import '../../providers/entity_provider.dart';
 import '../../providers/database_provider.dart';
-import '../../providers/civilization_provider.dart';
 import '../../widgets/common/empty_state.dart';
 import '../../widgets/common/loading_indicator.dart';
 import '../../widgets/common/entity_type_badge.dart';

@@ -292,7 +292,7 @@ class _SessionsListView extends ConsumerWidget {
 class _SessionCard extends ConsumerWidget {
   final ChatSessionPreview session;
 
-  const _SessionCard({super.key, required this.session});
+  const _SessionCard({required this.session});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

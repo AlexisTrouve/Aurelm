@@ -1060,8 +1060,9 @@ class _SearchableText extends StatelessWidget {
   final String text;
   final String query;
   final TextStyle? style;
-  // If true, use a dialogue-style markdown sheet (colored bullets for choices)
-  final bool isChoice;
+  // If true, use a dialogue-style markdown sheet (colored bullets for choices).
+  // No caller ever passes it (analyzer: unused_element), so it is fixed at its former default.
+  final bool isChoice = false;
   // Map of entity canonical name → entity ID for auto-hyperlinking in text
   final Map<String, int> entityLinks;
 
@@ -1069,7 +1070,6 @@ class _SearchableText extends StatelessWidget {
     required this.text,
     required this.query,
     this.style,
-    this.isChoice = false,
     this.entityLinks = const {},
   });
 
