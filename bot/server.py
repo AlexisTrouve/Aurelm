@@ -44,6 +44,8 @@ class BotServer:
         self._app.router.add_delete("/chat/sessions/{session_id}/messages", self._delete_session_messages)
         self._app.router.add_post("/chat/sessions/{session_id}/messages/{order}/edit", self._edit_message)
         self._app.router.add_get("/chat/sessions/{session_id}/context_size", self._get_context_size)
+        # Manual compaction (the chat's "Compacter" button)
+        self._app.router.add_post("/chat/sessions/{session_id}/compact", self._compact_session_route)
         # Hot-reload DB path at runtime (Fix 3)
         self._app.router.add_post("/bot/reload-db", self._reload_db)
         # Reload config from disk (e.g. after Flutter saves gm_discord_ids)
@@ -73,6 +75,8 @@ class BotServer:
         self._session_manager = SessionManager(config.db_path)
         # Legacy in-memory conversation histories keyed by UUID (deprecated, kept for backwards compatibility)
         self._conversations: dict[str, list[dict]] = {}
+        # Sessions with a compaction pass in flight (single-flight guard).
+        self._compacting: set[str] = set()
 
         # Callables set by main.py
         self.on_sync: asyncio.coroutines | None = None  # async callable
@@ -616,8 +620,10 @@ class BotServer:
                         )
                     )
 
-            # Check if compression is needed (20+ text messages since last checkpoint)
-            await self._maybe_compress_session(session_id, _write)
+            # Auto-compaction when the history sent to the model got too big.
+            compaction = await self._compact_session(session_id, manual=False)
+            if compaction["status"] == "compacted":
+                await _write("compress", {"content": compaction["summary"]})
 
             # Emit final context estimate based on persisted history — the accurate
             # token count for the NEXT message. The persisted history is already
@@ -1036,103 +1042,92 @@ class BotServer:
         return web.json_response({"ok": True})
 
     # ---------------------------------------------------------------------- #
-    # Session compression
+    # Session compaction — the Melodicode model. Contract locked by
+    # bot/tests/test_session_compaction.py.
     # ---------------------------------------------------------------------- #
 
-    COMPRESS_MSG_THRESHOLD = 20    # text messages before triggering a compress
-    COMPRESS_TOKEN_THRESHOLD = 30_000  # estimated tokens (includes tool results)
-    RESUME_THRESHOLD = 4           # compress blocks before triggering a resume
+    # Auto-compaction fires when the history actually SENT to the model
+    # (build_llm_history, estimated tokens) reaches this size. WHY 60K and not
+    # a share of the model window: every proxy model has >= 200K of window, so
+    # the binding constraint is cost/latency per turn, not the window. Same value
+    # as the chat's token badge maximum (chat_screen.dart, maxTokens: 60000).
+    AUTO_COMPACT_TOKENS = 60_000
 
-    async def _maybe_compress_session(self, session_id: str, _write) -> None:
-        """Check and run compress/resume if thresholds are reached.
+    async def _compact_session(self, session_id: str, *, manual: bool) -> dict:
+        """One compaction pass. Returns a report dict, never raises.
 
-        Triggers compression when EITHER:
-        - 20+ text messages since last checkpoint, OR
-        - 30k+ estimated tokens since last checkpoint (tool results are huge)
-
-        Called after persisting messages in a /chat turn. Emits NDJSON events
-        so Flutter can display the compress/resume blocks.
+        Report: {status: "compacted"|"noop", reason?, tokens_before,
+        tokens_after, messages_summarized, kept_raw, summary?}.
+        No-op reasons (nothing is installed, messages stay intact):
+          concurrentPass  — a pass is already running for this session
+          underThreshold  — auto pass below AUTO_COMPACT_TOKENS
+          tooFewMessages  — nothing leaves the raw window
+          summaryFailed   — the summarizer errored or returned nothing
+          wouldGrow       — the summary is not smaller than what it replaces
+        HOW: batch = raw window minus the kept tail (KEEP_RECENT for auto, the
+        weight-bounded manual_keep_count for manual); the summarizer folds the
+        previous checkpoint + batch into one block, installed with kept_raw.
         """
+        from .agent import _estimate_tokens
+
+        sm = self._session_manager
+        tokens_before = _estimate_tokens(sm.build_llm_history(session_id))
+        report = {"status": "noop", "tokens_before": tokens_before,
+                  "tokens_after": tokens_before, "messages_summarized": 0, "kept_raw": 0}
+
         if self._agent is None:
-            return
+            return {**report, "reason": "agentUnavailable"}
+        if session_id in self._compacting:
+            return {**report, "reason": "concurrentPass"}
+        if not manual and tokens_before < self.AUTO_COMPACT_TOKENS:
+            return {**report, "reason": "underThreshold"}
 
+        self._compacting.add(session_id)
         try:
-            msg_count = self._session_manager.count_messages_since_checkpoint(session_id)
-            token_count = self._session_manager.estimate_tokens_since_checkpoint(session_id)
+            keep = sm.manual_keep_count(session_id) if manual else sm.KEEP_RECENT
+            batch = sm.get_messages_for_compression(session_id, keep_recent=keep)
+            if not batch:
+                return {**report, "reason": "tooFewMessages"}
+            previous = sm.get_latest_checkpoint_summary(session_id)
 
-            if msg_count < self.COMPRESS_MSG_THRESHOLD and token_count < self.COMPRESS_TOKEN_THRESHOLD:
-                return
-
-            # --- Phase 1: Compress ---
-            log.info(
-                "Session %s: %d messages / ~%dk tokens since checkpoint, compressing...",
-                session_id[:8], msg_count, token_count // 1000,
+            summary = await self._agent.summarize_session(
+                previous, [{"role": m.role, "content": m.content} for m in batch],
             )
+            if not summary:
+                log.warning("Session %s: compaction summary failed — nothing installed",
+                            session_id[:8])
+                return {**report, "reason": "summaryFailed"}
 
-            messages_to_compress = self._session_manager.get_messages_for_compression(session_id)
-            if not messages_to_compress:
-                return
-
-            # Convert ChatMessage objects to dicts for the summarizer.
-            # For assistant messages, include tool call results inline so the
-            # summary captures what tools found (not just the final answer).
-            msgs_for_llm = []
-            for m in messages_to_compress:
-                content = m.content
-                if m.role == "assistant" and m.tool_calls:
-                    tc_lines = []
-                    for tc in m.tool_calls:
-                        name = tc.get("name", "tool")
-                        inp = tc.get("input_summary", "")
-                        # Include truncated result — enough for the summary
-                        result = tc.get("result", tc.get("result_summary", ""))
-                        if len(result) > 500:
-                            result = result[:500] + "..."
-                        tc_lines.append(f"[outil {name}({inp}) -> {result}]")
-                    content = "\n".join(tc_lines) + "\n" + content
-                msgs_for_llm.append({"role": m.role, "content": content})
-            # Rolling compaction: the new block REPLACES the previous one in the
-            # agent's context (build_llm_history injects only the latest), so it
-            # must fold the previous summary in — otherwise it is dropped.
-            previous = self._session_manager.get_latest_checkpoint_summary(session_id)
-            summary = await self._agent.summarize_for_compress(
-                msgs_for_llm, mode="compress", previous_summary=previous,
+            replaced = _estimate_tokens(
+                ([{"content": previous}] if previous else [])
+                + [{"content": m.content} for m in batch]
             )
+            if _estimate_tokens([{"content": summary}]) >= replaced:
+                log.warning("Session %s: compaction summary would grow the context — "
+                            "not installed", session_id[:8])
+                return {**report, "reason": "wouldGrow"}
 
-            self._session_manager.add_compress_block(session_id, summary)
-            await _write("compress", {"content": summary})
-
-            log.info("Session %s: compress block added (%d chars)", session_id[:8], len(summary))
-
-            # --- Phase 2: Resume (if enough compresses accumulated) ---
-            session = self._session_manager.load_session(session_id)
-            if not session or session.compress_count < self.RESUME_THRESHOLD:
-                return
-
-            log.info(
-                "Session %s: %d compress blocks, creating resume...",
-                session_id[:8], session.compress_count,
-            )
-
-            compress_blocks = self._session_manager.get_compress_blocks_since_resume(session_id)
-            if not compress_blocks:
-                return
-
-            # Feed compress summaries as "messages" to the resume summarizer
-            compress_msgs = [
-                {"role": "assistant", "content": cb.content}
-                for cb in compress_blocks
-            ]
-            resume_summary = await self._agent.summarize_for_compress(compress_msgs, mode="resume")
-
-            self._session_manager.add_resume_block(session_id, resume_summary)
-            await _write("resume", {"content": resume_summary})
-
-            log.info("Session %s: resume block added (%d chars)", session_id[:8], len(resume_summary))
-
+            sm.add_compress_block(session_id, summary, kept_raw=keep)
+            tokens_after = _estimate_tokens(sm.build_llm_history(session_id))
+            log.info("Session %s: compacted %d messages, ~%d -> ~%d tokens (%s)",
+                     session_id[:8], len(batch), tokens_before, tokens_after,
+                     "manual" if manual else "auto")
+            return {"status": "compacted", "tokens_before": tokens_before,
+                    "tokens_after": tokens_after, "messages_summarized": len(batch),
+                    "kept_raw": keep, "summary": summary}
         except Exception:
-            # Compression failure should never break the chat flow
-            log.exception("Session compression failed for %s", session_id[:8])
+            # A compaction failure must never break the chat turn.
+            log.exception("Session compaction failed for %s", session_id[:8])
+            return {**report, "reason": "summaryFailed"}
+        finally:
+            self._compacting.discard(session_id)
+
+    async def _compact_session_route(self, request: web.Request) -> web.Response:
+        """POST /chat/sessions/{session_id}/compact — manual compaction ("Compacter")."""
+        session_id = request.match_info["session_id"]
+        if not self._session_manager.load_session(session_id):
+            return web.json_response({"error": "Session not found"}, status=404)
+        return web.json_response(await self._compact_session(session_id, manual=True))
 
     # ---------------------------------------------------------------------- #
     # Helpers

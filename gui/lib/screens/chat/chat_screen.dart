@@ -190,6 +190,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
+  /// "Compacter" handler: runs the manual compaction and reports the outcome
+  /// (tokens before → after, or why nothing was done) in a SnackBar.
+  Future<void> _compact(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(
+      key: ValueKey('chat-compact-progress'),
+      content: Text('Compaction en cours…'),
+      duration: Duration(minutes: 3),
+    ));
+    String text;
+    try {
+      final result = await ref.read(chatProvider.notifier).compactNow();
+      text = result?.userMessage ?? 'Compaction impossible pendant une réponse.';
+      if (result?.compacted ?? false) _scrollToBottom();
+    } catch (e) {
+      text = 'Compaction impossible : bot injoignable.';
+    }
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        key: const ValueKey('chat-compact-report'),
+        content: Text(text),
+      ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final chatState = ref.watch(chatProvider);
@@ -306,10 +331,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
           ),
           // Token usage — context size / max budget
+          // 60000 = the bot's AUTO_COMPACT_TOKENS (bot/server.py): the badge
+          // fills up exactly to the point where auto-compaction fires.
           if (chatState.inputTokens > 0)
             _TokenUsageBadge(
               contextTokens: chatState.inputTokens,
               maxTokens: 60000,
+            ),
+          // Manual compaction — only meaningful on an existing, idle session.
+          if (chatState.sessionId != null)
+            IconButton(
+              key: const ValueKey('chat-compact-button'),
+              icon: const Icon(Icons.compress),
+              tooltip: 'Compacter la conversation',
+              onPressed: chatState.loading ? null : () => _compact(context),
             ),
           // New conversation button
           IconButton(

@@ -53,6 +53,11 @@ class BotConfig:
     # Overridable per request by the Flutter effort picker.
     default_effort: str = "medium"      # low | medium | high | xhigh | max (see agent.EFFORT_LEVELS)
     request_timeout: float = 300.0      # proxy QUEUES (never 429) → generous client timeout
+    # Model that writes the chat-session compaction summary. A cheap, fast model
+    # (as Melodicode does with Haiku): summarizing is mechanical, and the chat
+    # model (opus by default) would cost ~5x for no gain. Verified served by the
+    # proxy's /v1/models on 2026-09-26.
+    compaction_model: str = "claude-haiku-4-5-20251001"
 
     @property
     def has_discord(self) -> bool:
@@ -112,6 +117,7 @@ def load_config(db_path: str, port_override: int | None = None) -> BotConfig:
         cfg.model = data.get("model", cfg.model)
         cfg.default_effort = data.get("default_effort", cfg.default_effort)
         cfg.request_timeout = data.get("request_timeout", cfg.request_timeout)
+        cfg.compaction_model = data.get("compaction_model", cfg.compaction_model)
 
         for ch_id, ch_data in data.get("channels", {}).items():
             cfg.channels.append(ChannelConfig(

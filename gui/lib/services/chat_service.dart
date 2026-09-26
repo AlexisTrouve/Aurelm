@@ -94,16 +94,10 @@ class ContextEstimateEvent extends ChatEvent {
   });
 }
 
-/// Conversation history compressed into a summary block.
+/// The session was compacted: older history folded into one rolling summary.
 class CompressEvent extends ChatEvent {
   final String content;
   CompressEvent({required this.content});
-}
-
-/// Multiple compress blocks merged into a resume block.
-class ResumeEvent extends ChatEvent {
-  final String content;
-  ResumeEvent({required this.content});
 }
 
 /// Agent error.
@@ -226,10 +220,6 @@ class ChatService {
               );
             case 'compress':
               yield CompressEvent(
-                content: json['content'] as String? ?? '',
-              );
-            case 'resume':
-              yield ResumeEvent(
                 content: json['content'] as String? ?? '',
               );
             case 'done':

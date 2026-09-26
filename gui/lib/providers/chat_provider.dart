@@ -15,7 +15,9 @@ export '../services/chat_service.dart' show ToolCallInfo;
 
 enum ChatRole { user, assistant }
 
-/// Distinguishes regular text messages from compress/resume summary blocks.
+/// Distinguishes regular text messages from compaction summary blocks.
+/// `resume` only exists in sessions written by <= 0.2.5 (the old 2-tier
+/// compaction); it is still loaded and displayed, never produced anymore.
 enum MessageType { text, compress, resume }
 
 class ChatMessage {
@@ -307,20 +309,6 @@ class ChatNotifier extends StateNotifier<ChatState> {
               ],
             );
 
-          case ResumeEvent():
-            // Append resume block as a special system message
-            state = state.copyWith(
-              messages: [
-                ...state.messages,
-                ChatMessage(
-                  role: ChatRole.assistant,
-                  content: event.content,
-                  timestamp: DateTime.now(),
-                  messageType: MessageType.resume,
-                ),
-              ],
-            );
-
           case DoneEvent():
             state = state.copyWith(
               loading: false,
@@ -426,6 +414,35 @@ class ChatNotifier extends StateNotifier<ChatState> {
       msgs.add(assistantMsg);
     }
     state = state.copyWith(messages: msgs);
+  }
+
+  /// Manually compact the active session ("Compacter" button).
+  ///
+  /// WHAT: asks the bot to fold the older history into one rolling summary.
+  /// WHY here: the bot does all the work (it owns the history); the notifier
+  /// only mirrors the result — a compress bubble + the new context size.
+  /// Returns the bot's report for the UI to display, or null when there is no
+  /// session yet or a turn is in flight (compacting mid-turn would race the
+  /// turn's own persistence). Throws if the bot is unreachable.
+  Future<CompactionResult?> compactNow() async {
+    final sessionId = state.sessionId;
+    if (sessionId == null || state.loading) return null;
+    final result = await _sessionsService.compactSession(sessionId);
+    if (result.compacted) {
+      state = state.copyWith(
+        messages: [
+          ...state.messages,
+          ChatMessage(
+            role: ChatRole.assistant,
+            content: result.summary ?? '',
+            timestamp: DateTime.now(),
+            messageType: MessageType.compress,
+          ),
+        ],
+        inputTokens: result.tokensAfter,
+      );
+    }
+    return result;
   }
 
   /// Start a fresh session (clears history and creates new session in DB).

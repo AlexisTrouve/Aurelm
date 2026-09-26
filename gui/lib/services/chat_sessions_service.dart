@@ -39,6 +39,56 @@ class ChatSessionPreview {
   }
 }
 
+/// Report of one compaction pass (POST /chat/sessions/{id}/compact).
+///
+/// Mirrors the bot's `_compact_session` report. [compacted] false = no-op, with
+/// [reason] one of: underThreshold, tooFewMessages, summaryFailed, wouldGrow,
+/// concurrentPass, agentUnavailable — in every no-op case the conversation is
+/// left untouched by the bot.
+class CompactionResult {
+  final bool compacted;
+  final String? reason;
+  final int tokensBefore;
+  final int tokensAfter;
+  final int messagesSummarized;
+  final String? summary;
+
+  const CompactionResult({
+    required this.compacted,
+    this.reason,
+    required this.tokensBefore,
+    required this.tokensAfter,
+    required this.messagesSummarized,
+    this.summary,
+  });
+
+  factory CompactionResult.fromJson(Map<String, dynamic> json) => CompactionResult(
+        compacted: json['status'] == 'compacted',
+        reason: json['reason'] as String?,
+        tokensBefore: json['tokens_before'] as int? ?? 0,
+        tokensAfter: json['tokens_after'] as int? ?? 0,
+        messagesSummarized: json['messages_summarized'] as int? ?? 0,
+        summary: json['summary'] as String?,
+      );
+
+  /// One-line French report for the GM (shown in a SnackBar).
+  String get userMessage {
+    String k(int t) => t < 1000 ? '$t' : '${(t / 1000).toStringAsFixed(1)}k';
+    if (compacted) {
+      return 'Conversation compactée : ${k(tokensBefore)} → ${k(tokensAfter)} tokens '
+          '($messagesSummarized messages résumés)';
+    }
+    return switch (reason) {
+      'tooFewMessages' => 'Rien à compacter : la conversation est encore courte.',
+      'summaryFailed' => 'Le résumé a échoué — conversation conservée telle quelle.',
+      'wouldGrow' => 'Compaction inutile : le résumé ne serait pas plus court.',
+      'concurrentPass' => 'Une compaction est déjà en cours.',
+      'agentUnavailable' => 'Agent indisponible (clé du proxy manquante ?).',
+      _ => 'Compaction non effectuée.',
+    };
+  }
+}
+
 /// HTTP client for session management endpoints.
 class ChatSessionsService {
   final int port;
@@ -201,6 +251,20 @@ class ChatSessionsService {
     } catch (_) {
       return 0;
     }
+  }
+
+  /// POST /chat/sessions/{id}/compact — Manual compaction ("Compacter").
+  ///
+  /// Generous timeout: the bot waits for the summarizer model to answer.
+  Future<CompactionResult> compactSession(String sessionId) async {
+    final uri = Uri.parse(
+        '$_baseUrl${AppConstants.botChatEndpoint}/sessions/$sessionId/compact');
+    final response = await http.post(uri).timeout(const Duration(minutes: 3));
+    if (response.statusCode != 200) {
+      throw Exception('Compaction failed: ${response.statusCode}');
+    }
+    return CompactionResult.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>);
   }
 
   /// POST /bot/reload-db — Hot-swap the active game database.

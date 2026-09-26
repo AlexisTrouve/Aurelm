@@ -762,71 +762,87 @@ class Agent:
 
     # -------------------- session compaction -------------------- #
 
-    async def summarize_for_compress(
-        self, messages: list[dict], mode: str = "compress",
-        previous_summary: str | None = None,
-    ) -> str:
-        """Summarize conversation messages into a compact block (session compaction).
+    # Agent answers longer than this are clipped in the summarizer input: they are
+    # mostly tool dumps + prose the summary re-derives. The MJ's own messages are
+    # NEVER clipped — they must survive verbatim (see _COMPACTION_SYSTEM_PROMPT).
+    _COMPACTION_AGENT_MSG_CHARS = 2000
+    # Tighter clip applied only when the whole input would exceed the summarizer
+    # budget (~150K chars ≈ 37K tokens, Melodicode's input cap for Haiku).
+    _COMPACTION_INPUT_BUDGET_CHARS = 150_000
+    _COMPACTION_AGENT_MSG_CHARS_TIGHT = 500
+    _COMPACTION_MAX_TOKENS = 8192
 
-        mode: "compress" (summarize ~20 messages) or "resume" (merge compress blocks).
-        previous_summary: the latest checkpoint block, if any. Compaction is
-        rolling — the new block replaces the previous one in the agent's
-        context — so the previous summary is fed in and must be preserved.
+    _COMPACTION_SYSTEM_PROMPT = (
+        "Tu es l'archiviste d'une session entre un Maitre du Jeu (MJ) et son agent "
+        "de lore, dans un jeu de civilisations sur Discord. Tu produis UN resume qui "
+        "REMPLACE tout ce qui precede dans le contexte de l'agent : ce que tu omets, "
+        "l'agent l'oublie. Si un RESUME PRECEDENT t'est donne, tu en CONSERVES tout le "
+        "contenu et tu y integres la suite. Zero preambule. Sections, dans cet ordre :\n"
+        "1. INTENTION DU MJ : ce que le MJ cherche a faire dans cette session.\n"
+        "2. FAITS ETABLIS : les faits de lore confirmes, groupes par civilisation, "
+        "avec le tour source (T12...) quand il est connu.\n"
+        "3. ENTITES ET TOURS CITES : noms exacts (personnes, lieux, technologies, "
+        "institutions) et numeros de tour evoques.\n"
+        "4. DECISIONS DE CANON : ce que le MJ a tranche ou declare canonique.\n"
+        "5. CORRECTIONS DU MJ : ou le MJ a corrige l'agent, et la version correcte.\n"
+        "6. POINTS OUVERTS : questions sans reponse, verifications en attente.\n"
+        "7. MESSAGES DU MJ : CHAQUE message du MJ, mot pour mot, dans l'ordre "
+        "(ceux du resume precedent puis les nouveaux). Ne les reformule jamais.\n"
+        "8. PROCHAINE ETAPE : ce que le MJ attend probablement ensuite."
+    )
+
+    async def summarize_session(
+        self, previous_summary: str | None, messages: list[dict],
+    ) -> str | None:
+        """Write the new ROLLING summary of a chat session (compaction).
+
+        WHAT: folds [previous_summary] (the latest checkpoint, if any) and the
+        [messages] leaving the raw window into ONE structured block that
+        replaces both in the agent's context.
+        WHY this shape: modelled on Melodicode's compaction — whole-session
+        summary, fixed sections, every human (MJ) message kept verbatim, a
+        cheap dedicated model (config.compaction_model).
+        HOW: MJ messages go in untouched; agent messages are clipped (tighter
+        if the total would exceed the input budget).
+        Returns None on ANY failure or empty output — the caller then installs
+        nothing and keeps the messages. (The old code returned the string
+        "(Resume indisponible.)", which was stored as the new checkpoint and
+        wiped the agent's memory of the session.)
         """
         if not messages:
-            return "(Aucun message a resumer.)"
+            return None
 
-        lines = []
-        for msg in messages:
-            prefix = "Utilisateur" if msg.get("role") == "user" else "Agent"
-            content = msg.get("content", "")
-            if len(content) > 2000:
-                content = content[:2000] + "..."
-            lines.append(f"{prefix}: {content}")
-        conversation_text = "\n\n".join(lines)
+        def _render(agent_cap: int) -> str:
+            lines = []
+            for msg in messages:
+                content = msg.get("content", "") or ""
+                if msg.get("role") == "user":
+                    lines.append(f"MJ : {content}")
+                else:
+                    if len(content) > agent_cap:
+                        content = content[:agent_cap] + " [...]"
+                    lines.append(f"Agent : {content}")
+            return "\n\n".join(lines)
 
-        if mode == "resume":
-            instruction = (
-                "Tu recois plusieurs blocs COMPRESS d'une session MJ/archiviste-IA. "
-                "Fusionne-les en UN bloc structure, sans rien perdre. Ultra-concis, "
-                "400 mots max. Sections : INTENTION, OUTILS APPELES, FAITS ETABLIS, "
-                "ENTITES, TOURS, DECISIONS, POINTS OUVERTS, CONTEXTE LIBRE."
-            )
-            max_tokens = 2500
-        elif previous_summary:
-            # Rolling step: fold the new messages INTO the previous summary.
-            # Wider budget than a first compress — it now carries the whole
-            # session so far, and anything it omits is gone for the agent.
-            instruction = (
-                "Voici le RESUME PRECEDENT d'une session MJ/IA, puis la suite de la "
-                "conversation. Produis UN resume a jour qui CONSERVE tout le resume "
-                "precedent (faits, entites, tours, decisions) et y integre la suite. "
-                "Ultra-concis, 400 mots max, abreviations OK. Sections : DEMANDE DU MJ, "
-                "OUTILS APPELES, FAITS ETABLIS, ENTITES, TOURS, DECISIONS, POINTS "
-                "OUVERTS, CONTEXTE LIBRE."
-                f"\n\nRESUME PRECEDENT :\n{previous_summary}"
-            )
-            max_tokens = 2500
-        else:
-            instruction = (
-                "Resume cette conversation MJ/IA. Ultra-concis, 250 mots max, "
-                "abreviations OK. Sections : DEMANDE DU MJ, OUTILS APPELES, FAITS "
-                "ETABLIS, ENTITES, TOURS, DECISIONS, POINTS OUVERTS, CONTEXTE LIBRE."
-            )
-            max_tokens = 1500
+        conversation = _render(self._COMPACTION_AGENT_MSG_CHARS)
+        if len(conversation) > self._COMPACTION_INPUT_BUDGET_CHARS:
+            conversation = _render(self._COMPACTION_AGENT_MSG_CHARS_TIGHT)
 
+        user_content = (
+            (f"RESUME PRECEDENT :\n{previous_summary}\n\n" if previous_summary else "")
+            + f"SUITE DE LA CONVERSATION :\n{conversation}"
+        )
         try:
             resp = await self._aclient.chat.completions.create(
-                model=self._default_model,
-                max_tokens=max_tokens,
+                model=self.config.compaction_model,
+                max_tokens=self._COMPACTION_MAX_TOKENS,
                 messages=[
-                    {"role": "system", "content":
-                     "Tu es un archiviste technique ultra-concis. Faits essentiels, "
-                     "zero preambule, densite maximale."},
-                    {"role": "user", "content": f"{instruction}\n\nCONVERSATION :\n{conversation_text}"},
+                    {"role": "system", "content": self._COMPACTION_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_content},
                 ],
             )
-            return resp.choices[0].message.content or "(Resume indisponible.)"
+            text = (resp.choices[0].message.content or "").strip()
+            return text or None
         except Exception as exc:
-            log.warning("Summarize failed: %s", exc)
-            return "(Resume indisponible.)"
+            log.warning("Session summarization failed: %s", exc)
+            return None

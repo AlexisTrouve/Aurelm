@@ -91,9 +91,13 @@ class _FakeChatService extends ChatService {
 /// but do not hit HTTP. The base class throws on non-200, so every method the drawer
 /// can reach is overridden to stay deterministic.
 class _FakeSessionsService extends ChatSessionsService {
-  _FakeSessionsService({this.seeded = const []}) : super(port: 0);
+  _FakeSessionsService({this.seeded = const [], this.compactResult})
+      : super(port: 0);
 
   final List<ChatSessionPreview> seeded;
+  /// What POST /compact answers; every call is recorded in [compacted].
+  final CompactionResult? compactResult;
+  final List<String> compacted = [];
   final List<String> deleted = [];
   final List<String> archived = [];
   final List<String> renamedTo = [];
@@ -123,6 +127,11 @@ class _FakeSessionsService extends ChatSessionsService {
   Future<void> addTag(String sessionId, String tag) async => tagged.add(tag);
   @override
   Future<void> removeTag(String sessionId, String tag) async {}
+  @override
+  Future<CompactionResult> compactSession(String sessionId) async {
+    compacted.add(sessionId);
+    return compactResult!;
+  }
 }
 
 /// Build a session preview with sane defaults.
@@ -458,5 +467,77 @@ void main() {
 
     expect(sessions.deleted, ['a'],
         reason: 'the Supprimer menu item must call deleteSession(id)');
+  });
+
+  // -------------------------------------------------------------------------
+  // Manual compaction — the "Compacter" button (Melodicode-style /compact).
+  // -------------------------------------------------------------------------
+
+  final compactBtn = find.byKey(const ValueKey('chat-compact-button'));
+
+  /// Complete one turn so a session is active (the button needs one).
+  Future<void> bootstrapTurn(WidgetTester tester, _FakeChatService fake) async {
+    await _type(tester, 'bootstrap');
+    await tester.tap(_sendBtn);
+    await _settle(tester);
+    fake.current.add(TextEvent(content: 'ok'));
+    fake.current.add(DoneEvent(sessionId: 's-active', sessionName: 'Session active'));
+    await fake.current.close();
+    await _settle(tester);
+  }
+
+  testWidgets('the compact button is absent until a session exists', (tester) async {
+    await _bootChat(tester);
+    expect(compactBtn, findsNothing,
+        reason: 'nothing to compact before the first turn');
+  });
+
+  testWidgets('clicking Compacter compacts the session and reports tokens',
+      (tester) async {
+    final sessions = _FakeSessionsService(
+      compactResult: const CompactionResult(
+        compacted: true,
+        tokensBefore: 45200,
+        tokensAfter: 8100,
+        messagesSummarized: 24,
+        summary: 'INTENTION DU MJ : vérifier le bronze des Confluents',
+      ),
+    );
+    final fake = await _bootChat(tester, sessionsService: sessions);
+    await bootstrapTurn(tester, fake);
+
+    expect(compactBtn, findsOneWidget);
+    await tester.tap(compactBtn);
+    await _settle(tester);
+
+    expect(sessions.compacted, ['s-active'],
+        reason: 'the button must call POST /compact for the active session');
+    expect(find.text('Historique compresse'), findsOneWidget,
+        reason: 'a compaction appends the summary bubble');
+    expect(find.textContaining('45.2k → 8.1k tokens'), findsOneWidget,
+        reason: 'the SnackBar reports tokens before → after');
+  });
+
+  testWidgets('a no-op compaction explains why and adds no summary', (tester) async {
+    final sessions = _FakeSessionsService(
+      compactResult: const CompactionResult(
+        compacted: false,
+        reason: 'tooFewMessages',
+        tokensBefore: 300,
+        tokensAfter: 300,
+        messagesSummarized: 0,
+      ),
+    );
+    final fake = await _bootChat(tester, sessionsService: sessions);
+    await bootstrapTurn(tester, fake);
+
+    await tester.tap(compactBtn);
+    await _settle(tester);
+
+    expect(sessions.compacted, ['s-active']);
+    expect(find.text('Historique compresse'), findsNothing,
+        reason: 'a no-op must not add a summary bubble');
+    expect(find.textContaining('Rien à compacter'), findsOneWidget,
+        reason: 'the GM is told why nothing happened');
   });
 }
