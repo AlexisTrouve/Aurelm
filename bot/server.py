@@ -1091,7 +1091,13 @@ class BotServer:
                         tc_lines.append(f"[outil {name}({inp}) -> {result}]")
                     content = "\n".join(tc_lines) + "\n" + content
                 msgs_for_llm.append({"role": m.role, "content": content})
-            summary = await self._agent.summarize_for_compress(msgs_for_llm, mode="compress")
+            # Rolling compaction: the new block REPLACES the previous one in the
+            # agent's context (build_llm_history injects only the latest), so it
+            # must fold the previous summary in — otherwise it is dropped.
+            previous = self._session_manager.get_latest_checkpoint_summary(session_id)
+            summary = await self._agent.summarize_for_compress(
+                msgs_for_llm, mode="compress", previous_summary=previous,
+            )
 
             self._session_manager.add_compress_block(session_id, summary)
             await _write("compress", {"content": summary})

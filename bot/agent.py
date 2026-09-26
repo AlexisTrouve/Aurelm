@@ -762,10 +762,16 @@ class Agent:
 
     # -------------------- session compaction -------------------- #
 
-    async def summarize_for_compress(self, messages: list[dict], mode: str = "compress") -> str:
+    async def summarize_for_compress(
+        self, messages: list[dict], mode: str = "compress",
+        previous_summary: str | None = None,
+    ) -> str:
         """Summarize conversation messages into a compact block (session compaction).
 
         mode: "compress" (summarize ~20 messages) or "resume" (merge compress blocks).
+        previous_summary: the latest checkpoint block, if any. Compaction is
+        rolling — the new block replaces the previous one in the agent's
+        context — so the previous summary is fed in and must be preserved.
         """
         if not messages:
             return "(Aucun message a resumer.)"
@@ -785,6 +791,20 @@ class Agent:
                 "Fusionne-les en UN bloc structure, sans rien perdre. Ultra-concis, "
                 "400 mots max. Sections : INTENTION, OUTILS APPELES, FAITS ETABLIS, "
                 "ENTITES, TOURS, DECISIONS, POINTS OUVERTS, CONTEXTE LIBRE."
+            )
+            max_tokens = 2500
+        elif previous_summary:
+            # Rolling step: fold the new messages INTO the previous summary.
+            # Wider budget than a first compress — it now carries the whole
+            # session so far, and anything it omits is gone for the agent.
+            instruction = (
+                "Voici le RESUME PRECEDENT d'une session MJ/IA, puis la suite de la "
+                "conversation. Produis UN resume a jour qui CONSERVE tout le resume "
+                "precedent (faits, entites, tours, decisions) et y integre la suite. "
+                "Ultra-concis, 400 mots max, abreviations OK. Sections : DEMANDE DU MJ, "
+                "OUTILS APPELES, FAITS ETABLIS, ENTITES, TOURS, DECISIONS, POINTS "
+                "OUVERTS, CONTEXTE LIBRE."
+                f"\n\nRESUME PRECEDENT :\n{previous_summary}"
             )
             max_tokens = 2500
         else:

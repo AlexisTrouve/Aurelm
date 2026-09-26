@@ -316,94 +316,98 @@ class SessionManager:
         if not session:
             return []
 
-        # Find the latest checkpoint (resume takes priority over compress)
-        checkpoint_idx = -1
-        for i in range(len(session.messages) - 1, -1, -1):
-            if session.messages[i].message_type in ('compress', 'resume'):
-                checkpoint_idx = i
-                break
+        checkpoint_idx = self._latest_checkpoint_idx(session.messages)
+        history: list[dict] = []
 
         if checkpoint_idx >= 0:
-            # Build history: checkpoint summary + messages after it
+            # The latest checkpoint is ROLLING (it folds in every earlier one),
+            # so it alone carries everything that is no longer raw.
             checkpoint = session.messages[checkpoint_idx]
-            history = []
-
-            # Inject the summary as a user message so Claude knows the context
             summary_label = (
                 "RESUME DE LA CONVERSATION" if checkpoint.message_type == 'resume'
                 else "RESUME DES ECHANGES PRECEDENTS"
             )
+            # Injected as a user message + a fake assistant ack so the
+            # user/assistant alternation stays valid for the API.
             history.append({
                 "role": "user",
                 "content": f"[{summary_label}]\n{checkpoint.content}",
             })
-            # Add a fake assistant ack so the alternation is valid
             history.append({
                 "role": "assistant",
                 "content": "Compris, je dispose du contexte resume ci-dessus. Comment puis-je t'aider ?",
             })
 
-            # Messages texte après le checkpoint (nouveaux messages post-compress)
-            after_msgs = [
-                msg for msg in session.messages[checkpoint_idx + 1:]
-                if msg.message_type == 'text'
-            ]
+        for msg in self._unsummarized_text(session.messages):
+            history.append({"role": msg.role, "content": msg.content})
+        return history
 
-            # Messages texte AVANT le checkpoint : les 10 récents qui n'ont PAS été
-            # compressés. Le compress block est appendé en fin de liste, donc les
-            # "kept recent" se trouvent juste avant lui dans la séquence.
-            prev_checkpoint_idx = -1
-            for i in range(checkpoint_idx - 1, -1, -1):
-                if session.messages[i].message_type in ('compress', 'resume'):
-                    prev_checkpoint_idx = i
-                    break
+    # Number of most recent text messages a compaction leaves raw.
+    KEEP_RECENT = 10
 
-            before_msgs = [
-                msg for msg in session.messages[prev_checkpoint_idx + 1:checkpoint_idx]
-                if msg.message_type == 'text'
-            ]
-            # Garder uniquement les plus récents (miroir de keep_recent=10)
-            kept_recent = before_msgs[-10:]
+    @staticmethod
+    def _latest_checkpoint_idx(messages: list[ChatMessage]) -> int:
+        """Index of the latest compress/resume block, or -1."""
+        for i in range(len(messages) - 1, -1, -1):
+            if messages[i].message_type in ('compress', 'resume'):
+                return i
+        return -1
 
-            for msg in kept_recent + after_msgs:
-                history.append({"role": msg.role, "content": msg.content})
+    @classmethod
+    def _unsummarized_text(cls, messages: list[ChatMessage]) -> list[ChatMessage]:
+        """Text messages NOT yet covered by any summary block, oldest first.
 
-            return history
+        This is the single definition of "the raw window", shared by
+        build_llm_history (what the agent sees raw) and
+        get_messages_for_compression (what the next compaction folds in) —
+        they drifted apart before, and whatever fell between them was lost.
 
-        # No checkpoint — return all text messages
-        return [
-            {"role": msg.role, "content": msg.content}
-            for msg in session.messages
-            if msg.message_type == 'text'
-        ]
+        HOW: a compaction runs over the whole raw window W, summarizes
+        W[:-KEEP_RECENT] and appends its block right after W's last message.
+        So the messages it left raw are exactly the last KEEP_RECENT text
+        messages before that block — searched across earlier checkpoints,
+        NOT only since the previous one (a token-triggered compaction can
+        fire after just a few huge messages, so the kept window straddles
+        the previous checkpoint). Everything after the block is raw too.
+        """
+        idx = cls._latest_checkpoint_idx(messages)
+        if idx < 0:
+            return [m for m in messages if m.message_type == 'text']
+        before = [m for m in messages[:idx] if m.message_type == 'text']
+        after = [m for m in messages[idx + 1:] if m.message_type == 'text']
+        return before[-cls.KEEP_RECENT:] + after
 
-    def get_messages_for_compression(
-        self, session_id: str, keep_recent: int = 10,
-    ) -> list[ChatMessage]:
-        """Get the OLDEST text messages since checkpoint, keeping recent ones intact.
+    def get_messages_for_compression(self, session_id: str) -> list[ChatMessage]:
+        """The batch the next compaction must fold into the rolling summary.
 
-        Per PM spec: compress the 10 oldest, keep the 10 most recent untouched.
-        Only the oldest batch is returned for LLM summarization.
+        = the whole raw window (see _unsummarized_text) minus its KEEP_RECENT
+        most recent messages, which stay raw. Includes the messages the
+        PREVIOUS compaction kept raw — before, they were never summarized and
+        fell out of the agent's context without a trace.
         """
         session = self.load_session(session_id)
         if not session:
             return []
+        raw = self._unsummarized_text(session.messages)
+        if len(raw) <= self.KEEP_RECENT:
+            return []
+        return raw[:-self.KEEP_RECENT]
 
-        # Collect all text messages since last checkpoint
-        all_since_checkpoint = []
+    def get_latest_checkpoint_summary(self, session_id: str) -> str | None:
+        """Content of the latest compress/resume block, or None if none yet.
+
+        WHY: compaction is ROLLING — each new compress block must fold in the
+        previous one, because build_llm_history only injects the latest
+        checkpoint. Without this, every compaction silently dropped the
+        previous summary (measured: messages 1-20 gone after the 2nd one).
+        """
+        session = self.load_session(session_id)
+        if not session:
+            return None
         for msg in reversed(session.messages):
             if msg.message_type in ('compress', 'resume'):
-                break
-            if msg.message_type == 'text':
-                all_since_checkpoint.append(msg)
-        all_since_checkpoint.reverse()
-
-        # Only compress if we have enough to split (keep_recent stay intact)
-        if len(all_since_checkpoint) <= keep_recent:
-            return []
-
-        # Return only the oldest batch — the recent ones stay in raw form
-        return all_since_checkpoint[:-keep_recent]
+                return msg.content
+        return None
 
     def get_compress_blocks_since_resume(self, session_id: str) -> list[ChatMessage]:
         """Get compress blocks since the last resume, for merging into a resume."""
