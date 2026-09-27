@@ -79,6 +79,8 @@ class CompactionResult {
           '($messagesSummarized messages résumés)';
     }
     return switch (reason) {
+      'underThreshold' =>
+        'Rien à compacter : la conversation est sous le seuil automatique.',
       'tooFewMessages' => 'Rien à compacter : la conversation est encore courte.',
       'summaryFailed' => 'Le résumé a échoué — conversation conservée telle quelle.',
       'wouldGrow' => 'Compaction inutile : le résumé ne serait pas plus court.',

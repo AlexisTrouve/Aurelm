@@ -182,20 +182,33 @@ def test_legacy_blocks_without_kept_raw_still_load(sm):
     assert raw == [f"MSG{i:02d}" for i in range(11, 25)]
 
 
-def test_manual_keep_window_is_at_most_half_the_conversation(sm):
-    """Four huge recent messages would make the default 10-message tail ~all of
-    the conversation — manual compaction shrinks it to <= 50% by weight."""
+def test_manual_keep_window_is_at_most_a_quarter_of_the_conversation(sm):
+    """A few heavy recent messages would make the default 10-message tail most
+    of the conversation — manual compaction shrinks it to <= 25% by weight,
+    Melodicode's kManualCompactMaxTailShare (summarization_strategy.dart:240,
+    measured there on an Aurelm chat that GREW under /compact)."""
+    sid = sm.create_session("t").session_id
+    for i in range(1, 21):
+        _say(sm, sid, i, size=1_000)
+    for i in range(21, 25):
+        _say(sm, sid, i, size=3_000)
+    keep = sm.manual_keep_count(sid)
+    raw = sm.build_llm_history(sid)
+    total = sum(len(m["content"]) for m in raw)
+    tail = sum(len(m["content"]) for m in raw[-keep:])
+    assert 2 <= keep < SessionManager.KEEP_RECENT
+    assert tail <= total * 0.25
+
+
+def test_manual_keep_window_never_below_last_exchange(sm):
+    """Even when the last exchange alone exceeds the share, it stays raw
+    (Melodicode's floor: 1 exchange) so the agent keeps the thread."""
     sid = sm.create_session("t").session_id
     for i in range(1, 11):
         _say(sm, sid, i)
     for i in range(11, 15):
         _say(sm, sid, i, size=20_000)
-    keep = sm.manual_keep_count(sid)
-    raw = sm.build_llm_history(sid)
-    total = sum(len(m["content"]) for m in raw)
-    tail = sum(len(m["content"]) for m in raw[-keep:]) if keep else 0
-    assert 0 < keep < SessionManager.KEEP_RECENT
-    assert tail <= total * 0.5
+    assert sm.manual_keep_count(sid) == 2
 
 
 # --------------------------------------------------------------------------- #

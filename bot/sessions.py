@@ -311,9 +311,11 @@ class SessionManager:
     # (= 5 exchanges, Melodicode's default). A manual one may keep fewer.
     KEEP_RECENT = 10
     # Manual compaction: the kept-raw tail may weigh at most this share of the
-    # raw conversation (Melodicode's kManualCompactMaxTailShare) — otherwise a
-    # few huge recent answers would make "Compacter" a no-op.
-    MANUAL_MAX_TAIL_SHARE = 0.5
+    # raw conversation — Melodicode's kManualCompactMaxTailShare = 0.25
+    # (lib/services/summarization_strategy.dart:240). WHY a quarter: that is
+    # what separates "compacting" from "trimming"; a looser bound let a few
+    # heavy recent answers make "Compacter" shrink almost nothing.
+    MANUAL_MAX_TAIL_SHARE = 0.25
 
     @staticmethod
     def _latest_checkpoint_idx(messages: list[ChatMessage]) -> int:
