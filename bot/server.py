@@ -46,6 +46,9 @@ class BotServer:
         self._app.router.add_get("/chat/sessions/{session_id}/context_size", self._get_context_size)
         # Manual compaction (the chat's "Compacter" button)
         self._app.router.add_post("/chat/sessions/{session_id}/compact", self._compact_session_route)
+        # Trash (corbeille) of agent deletes — list + restore for the Flutter screen
+        self._app.router.add_get("/trash", self._trash_list)
+        self._app.router.add_post("/trash/{trash_id}/restore", self._trash_restore)
         # Hot-reload DB path at runtime (Fix 3)
         self._app.router.add_post("/bot/reload-db", self._reload_db)
         # Reload config from disk (e.g. after Flutter saves gm_discord_ids)
@@ -1121,6 +1124,37 @@ class BotServer:
             return {**report, "reason": "summaryFailed"}
         finally:
             self._compacting.discard(session_id)
+
+    # ---------------------------------------------------------------------- #
+    # Trash (corbeille) — see bot/trash.py. The restore logic lives in Python
+    # (FK-graph snapshot), so the Flutter screen goes through these routes
+    # instead of re-implementing it in Dart.
+    # ---------------------------------------------------------------------- #
+
+    async def _trash_list(self, _request: web.Request) -> web.Response:
+        """GET /trash — items still restorable, newest first."""
+        from . import trash
+        conn = sqlite3.connect(self.config.db_path)
+        try:
+            return web.json_response({"items": trash.list_pending(conn, limit=200)})
+        finally:
+            conn.close()
+
+    async def _trash_restore(self, request: web.Request) -> web.Response:
+        """POST /trash/{trash_id}/restore — 200 {id, kind, label} | 409 {error}."""
+        from . import trash
+        try:
+            trash_id = int(request.match_info["trash_id"])
+        except ValueError:
+            return web.json_response({"error": "trash_id invalide"}, status=400)
+        conn = sqlite3.connect(self.config.db_path)
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            return web.json_response(trash.restore(conn, trash_id))
+        except trash.RestoreError as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        finally:
+            conn.close()
 
     async def _compact_session_route(self, request: web.Request) -> web.Response:
         """POST /chat/sessions/{session_id}/compact — manual compaction ("Compacter")."""

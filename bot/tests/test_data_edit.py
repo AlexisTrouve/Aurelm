@@ -297,3 +297,31 @@ def test_subject_resolution_respects_status_lock(conn):
                                  "confidence": 0.99}], turn_id=10)
     conn.row_factory = None
     assert _one(conn, "SELECT status FROM subject_subjects WHERE id = 7")[0] == "abandoned"
+
+
+# --------------------------------------------------------------------------- #
+# HTTP routes used by the Flutter "Corbeille" screen
+# --------------------------------------------------------------------------- #
+
+def test_trash_http_routes_list_and_restore(conn, tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from bot.config import BotConfig
+    from bot.server import BotServer
+
+    db_path = conn.execute("PRAGMA database_list").fetchone()[2]
+    tid = _trash_id(_call(conn, "deleteData", kind="note", target={"id": 500}))
+    server = BotServer(BotConfig(db_path=db_path))
+    routes = {(r.method, r.resource.canonical) for r in server._app.router.routes()}
+    assert ("GET", "/trash") in routes and ("POST", "/trash/{trash_id}/restore") in routes
+
+    resp = asyncio.run(server._trash_list(SimpleNamespace(query={})))
+    items = json.loads(resp.body)["items"]
+    assert [i["id"] for i in items] == [tid] and items[0]["kind"] == "note"
+
+    resp = asyncio.run(server._trash_restore(SimpleNamespace(match_info={"trash_id": str(tid)})))
+    assert resp.status == 200 and json.loads(resp.body)["label"].startswith("Note #500")
+    assert _one(conn, "SELECT 1 FROM notes WHERE id = 500")
+
+    resp = asyncio.run(server._trash_restore(SimpleNamespace(match_info={"trash_id": str(tid)})))
+    assert resp.status == 409 and "déjà restauré" in json.loads(resp.body)["error"]

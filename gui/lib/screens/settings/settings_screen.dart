@@ -119,6 +119,18 @@ class SettingsScreen extends ConsumerWidget {
               onTap: () => context.push('/agent-memory'),
             ),
           ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              key: const ValueKey('settings-trash'),
+              leading: const Icon(Icons.restore_from_trash_outlined),
+              title: const Text('Corbeille'),
+              subtitle: const Text(
+                  "Ce que l'agent a supprimé à ta demande — restaurable en un clic"),
+              trailing: const Icon(Icons.chevron_right, size: 18),
+              onTap: () => context.push('/trash'),
+            ),
+          ),
           const SizedBox(height: 24),
 
           // Updates section
