@@ -730,4 +730,113 @@ TOOL_DEFINITIONS = [
             "required": ["key"],
         },
     },
+    # ------------------------------------------------------------------ #
+    # Game-data editing (bot/data_edit.py). Deletes go to the TRASH and are
+    # restorable; every edit is locked against the next pipeline sync.
+    # ------------------------------------------------------------------ #
+    {
+        "name": "createData",
+        "description": (
+            "AJOUTE une donnée de jeu dans la base, quand le MJ le demande. kind + fields :\n"
+            "- entity : name, type (person|place|technology|institution|resource|creature|event|"
+            "civilization|caste|belief), civName?, description?, tags?[]\n"
+            "- alias : entity (nom de l'entité), alias, civName?\n"
+            "- entityRelation : source, target (noms d'entités), type (ex: allied_with, controls, "
+            "produces, member_of, located_in), description?\n"
+            "- subject : civName, title, description?, direction (mj_to_pj|pj_to_mj), category "
+            "(choice|question|initiative|request), status (open|resolved|superseded|abandoned), "
+            "tags?[], turnNumber?\n"
+            "- note : title, content, pinned?, et UN rattachement : entity | subjectId | "
+            "civName+turnNumber | civName (sinon note libre)\n"
+            "- civRelation : sourceCiv, targetCiv, opinion (allied|friendly|neutral|suspicious|"
+            "hostile|unknown), description?, treaties?[]\n"
+            "- civAlias : civName, alias\n"
+            "Ce que tu écris est protégé contre la prochaine synchro. Confirme au MJ ce qui a été fait."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": [
+                    "entity", "alias", "entityRelation", "subject", "note", "civRelation", "civAlias"]},
+                "fields": {"type": "object", "description": "Les champs de la donnée (voir la liste par kind)."},
+            },
+            "required": ["kind", "fields"],
+        },
+    },
+    {
+        "name": "updateData",
+        "description": (
+            "MODIFIE une donnée de jeu existante, quand le MJ le demande. kind + target (qui) + "
+            "fields (quoi, seulement les champs à changer) :\n"
+            "- entity : target {name, civName?} ou {id} ; fields name|type|description|tags[]|"
+            "disabled (renommer garde l'ancien nom en alias)\n"
+            "- entityRelation : target {source, target, type?} ; fields type|description|active\n"
+            "- subject : target {id} (le #N du sujet) ; fields title|description|direction|"
+            "category|status|tags[]\n"
+            "- note : target {id} (le [#N] de la note) ; fields title|content|pinned\n"
+            "- civRelation : target {sourceCiv, targetCiv} ; fields opinion|description|"
+            "treaties[] (crée la relation si absente)\n"
+            "- turn : target {civName, turnNumber} ; fields title|summary\n"
+            "Un nom ambigu est refusé avec les candidats : précise civName ou id. "
+            "La modification est protégée contre la prochaine synchro."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": [
+                    "entity", "entityRelation", "subject", "note", "civRelation", "turn"]},
+                "target": {"type": "object", "description": "Désigne la donnée (voir la liste par kind)."},
+                "fields": {"type": "object", "description": "Les champs à modifier."},
+            },
+            "required": ["kind", "target", "fields"],
+        },
+    },
+    {
+        "name": "deleteData",
+        "description": (
+            "SUPPRIME une donnée de jeu, quand le MJ le demande. Rien n'est perdu : la donnée et "
+            "tout ce qui en dépend (alias, mentions, notes, options...) partent à la CORBEILLE et "
+            "sont restaurables (restoreData). kind + target :\n"
+            "- entity : {name, civName?} ou {id}\n"
+            "- alias : {entity, alias}\n"
+            "- entityRelation : {source, target, type?}\n"
+            "- subject : {id}   - note : {id}\n"
+            "- civRelation : {sourceCiv, targetCiv}   - civAlias : {alias}\n"
+            "Les tours et les civilisations ne se suppriment pas. Donne au MJ le numéro de corbeille."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": [
+                    "entity", "alias", "entityRelation", "subject", "note", "civRelation", "civAlias"]},
+                "target": {"type": "object", "description": "Désigne la donnée à supprimer."},
+                "reason": {"type": "string", "description": "Pourquoi (affiché dans la corbeille)."},
+            },
+            "required": ["kind", "target"],
+        },
+    },
+    {
+        "name": "listTrash",
+        "description": "Liste la CORBEILLE : les données supprimées encore restaurables, avec leur numéro #N.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Nombre max d'éléments (défaut 30)."},
+            },
+        },
+    },
+    {
+        "name": "restoreData",
+        "description": (
+            "RESTAURE un élément de la corbeille (numéro #N donné par deleteData ou listTrash) : "
+            "la donnée revient avec tout ce qui en dépendait, sous ses identifiants d'origine."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "trashId": {"type": "integer", "description": "Numéro de l'élément de corbeille."},
+            },
+            "required": ["trashId"],
+        },
+    },
 ]

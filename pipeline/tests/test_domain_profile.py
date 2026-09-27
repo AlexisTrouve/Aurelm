@@ -135,7 +135,8 @@ def _relations_db() -> sqlite3.Connection:
             entity_type TEXT, civ_id INTEGER, is_active INTEGER DEFAULT 1);
         CREATE TABLE entity_aliases (id INTEGER PRIMARY KEY, entity_id INTEGER, alias TEXT);
         CREATE TABLE entity_relations (id INTEGER PRIMARY KEY, source_entity_id INTEGER,
-            target_entity_id INTEGER, relation_type TEXT, description TEXT);
+            target_entity_id INTEGER, relation_type TEXT, description TEXT,
+            gm_lock INTEGER NOT NULL DEFAULT 0);  -- migration 045
     """)
     conn.executemany(
         "INSERT INTO entity_entities (id, canonical_name, entity_type, civ_id, is_active) VALUES (?,?,?,?,1)",

@@ -6,6 +6,7 @@ operate on sqlite3 connections without LLM dependencies.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
@@ -127,6 +128,22 @@ def insert_subject(
     return subject_id
 
 
+def _status_locked(conn: sqlite3.Connection, subject_id: int) -> bool:
+    """True if the subject's status is GM-locked (gm_fields contains "status")."""
+    try:
+        row = conn.execute(
+            "SELECT gm_fields FROM subject_subjects WHERE id = ?", (subject_id,)
+        ).fetchone()
+    except sqlite3.OperationalError:  # pre-025 DB without gm_fields
+        return False
+    if not row or not row[0]:
+        return False
+    try:
+        return "status" in json.loads(row[0])
+    except (TypeError, ValueError):
+        return False
+
+
 def apply_resolutions(
     conn: sqlite3.Connection,
     resolutions: list[dict],
@@ -180,8 +197,11 @@ def apply_resolutions(
             ),
         )
 
-        # Only mark subject as resolved if confidence meets threshold
-        if confidence >= confidence_threshold:
+        # Only mark subject as resolved if confidence meets threshold — and never
+        # when the GM (or the agent on his behalf) set the status by hand:
+        # "status" in gm_fields means the sync must not override it. The
+        # resolution record above is still kept, for transparency.
+        if confidence >= confidence_threshold and not _status_locked(conn, subject_id):
             conn.execute(
                 """UPDATE subject_subjects
                    SET status = 'resolved', updated_at = datetime('now')

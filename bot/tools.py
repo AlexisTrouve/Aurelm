@@ -2236,7 +2236,7 @@ def _format_notes_section(notes: list[dict]) -> list[str]:
     for n in notes:
         title = n["title"] or "(sans titre)"
         prefix = "[IMPORTANT] " if n.get("pinned") else ""
-        lines.append(f"### {prefix}{title}")
+        lines.append(f"### [#{n['id']}] {prefix}{title}")
         if n["content"]:
             lines.append(n["content"])
         lines.append(f"_Ajouté le {n['created_at'][:10]}_")
@@ -4492,5 +4492,27 @@ def dispatch_tool(
             if row:
                 _set_memory_links(conn, row[0], raw_links, civ_id)
         return result
+
+    # --- Game-data editing (bot/data_edit.py) — deletes go to the trash ---
+    if tool_name in ("createData", "updateData", "deleteData", "listTrash", "restoreData"):
+        from . import data_edit
+        try:
+            kind = (tool_input.get("kind") or "").strip()
+            fields = tool_input.get("fields") or {}
+            target = tool_input.get("target") or {}
+            if not isinstance(fields, dict) or not isinstance(target, dict):
+                return "Error: fields et target doivent être des objets JSON."
+            if tool_name == "createData":
+                return data_edit.create(conn, kind, fields)
+            if tool_name == "updateData":
+                return data_edit.update(conn, kind, target, fields)
+            if tool_name == "deleteData":
+                return data_edit.delete(conn, kind, target, reason=tool_input.get("reason"))
+            if tool_name == "listTrash":
+                return data_edit.list_trash(conn, limit=int(tool_input.get("limit") or 30))
+            return data_edit.restore_item(conn, tool_input.get("trashId"))
+        except data_edit.EditError as exc:
+            conn.rollback()
+            return f"Refusé : {exc}"
 
     return f"Unknown tool: {tool_name}"

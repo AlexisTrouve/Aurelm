@@ -609,21 +609,30 @@ def _resolve_and_insert_relations(
     for a in all_aliases:
         name_to_id[a["alias"].lower()] = a["entity_id"]
 
+    # gm_lock = 1 marks a relation the GM (or the agent on his behalf) created or
+    # corrected (migration 045): it is NEVER deleted here, and the LLM never adds
+    # a duplicate of it — otherwise every sync silently undid the GM's edit.
     if incremental:
         # Only delete relations for entities we are about to reprocess
         source_ids = [p.entity_id for p in profiles if p.raw_relations]
         if source_ids:
             placeholders = ",".join("?" * len(source_ids))
             conn.execute(
-                f"DELETE FROM entity_relations WHERE source_entity_id IN ({placeholders})",
+                f"DELETE FROM entity_relations WHERE source_entity_id IN ({placeholders}) "
+                "AND gm_lock = 0",
                 source_ids,
             )
     else:
-        # Full mode: clear all relations (regenerate from scratch)
-        conn.execute("DELETE FROM entity_relations")
+        # Full mode: clear all pipeline relations (regenerate from scratch)
+        conn.execute("DELETE FROM entity_relations WHERE gm_lock = 0")
 
     inserted = 0
-    seen: set[tuple[int, int, str]] = set()
+    # Pre-seed dedup with the locked relations so the LLM can't re-add them.
+    seen: set[tuple[int, int, str]] = {
+        (r[0], r[1], r[2]) for r in conn.execute(
+            "SELECT source_entity_id, target_entity_id, relation_type "
+            "FROM entity_relations WHERE gm_lock = 1")
+    }
 
     for profile in profiles:
         source_id = profile.entity_id
