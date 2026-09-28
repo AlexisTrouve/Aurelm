@@ -151,14 +151,6 @@ class CivAliasRepository {
     );
   }
 
-  /// Delete an alias by its row id.
-  Future<void> deleteAlias(int aliasId) async {
-    await _db.customStatement(
-      'DELETE FROM civ_aliases WHERE id = ?',
-      [aliasId],
-    );
-  }
-
   /// All aliases for a given civ — shown in CivDetailScreen.
   Future<List<CivAliasEntry>> loadAliasesForCiv(int civId) async {
     final rows = await _db.customSelect(

@@ -124,23 +124,33 @@ def snapshot(conn: sqlite3.Connection, table: str, where: dict) -> dict:
 # --------------------------------------------------------------------------- #
 
 def move_to_trash(conn: sqlite3.Connection, *, kind: str, label: str, table: str,
-                  where: dict, reason: str | None = None, deleted_by: str = "agent") -> int:
+                  where: dict, reason: str | None = None, deleted_by: str = "agent",
+                  extra: list[tuple[str, dict]] | None = None) -> int:
     """Snapshot then delete the row(s) of [table] matching [where]. Returns the trash id.
 
-    Snapshot + trash row + DELETE are committed together: a crash in between
+    [extra]: other (table, where) sets deleted together with the root that no
+    FK links to it — e.g. a civ's Discord raw messages (linked by channel id).
+    They are snapshotted (with their own cascade) into the same trash item, so
+    one restore brings everything back.
+    Snapshot + trash row + DELETEs are committed together: a crash in between
     can never delete without having kept the copy.
     """
     snap = snapshot(conn, table, where)
     if not snap["rows"]:
         raise LookupError("nothing to delete")
+    for x_table, x_where in extra or []:
+        x = snapshot(conn, x_table, x_where)
+        snap["rows"] += x["rows"]
+        snap["nulls"] += x["nulls"]
     try:
         cur = conn.execute(
             "INSERT INTO trash_items (kind, label, root_table, payload, reason, deleted_by) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (kind, label, table, json.dumps(snap, ensure_ascii=False), reason, deleted_by),
         )
-        clause = " AND ".join(f"{c} = ?" for c in where)
-        conn.execute(f"DELETE FROM {table} WHERE {clause}", list(where.values()))
+        for d_table, d_where in [(table, where), *(extra or [])]:
+            clause = " AND ".join(f"{c} = ?" for c in d_where)
+            conn.execute(f"DELETE FROM {d_table} WHERE {clause}", list(d_where.values()))
         conn.commit()
     except Exception:
         conn.rollback()

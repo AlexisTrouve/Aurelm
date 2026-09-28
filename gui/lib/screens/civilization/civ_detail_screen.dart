@@ -24,6 +24,7 @@ import '../../widgets/common/gm_lock_toggle.dart';
 import '../../data/database.dart';
 import '../../providers/database_provider.dart';
 import '../../services/bot_config_service.dart';
+import '../../widgets/common/move_to_trash.dart';
 
 Future<void> _confirmDeleteCiv(
     BuildContext context, WidgetRef ref, String civName, int civId) async {
@@ -33,7 +34,7 @@ Future<void> _confirmDeleteCiv(
     builder: (ctx) => AlertDialog(
       title: const Text('Supprimer cette civilisation ?'),
       content: Text(
-          'Toutes les donnees de "$civName" seront supprimees '
+          'Toutes les donnees de "$civName" partiront a la corbeille '
           '(tours, entites, sujets, notes, relations).'),
       actions: [
         TextButton(
@@ -114,11 +115,10 @@ Future<void> _confirmDeleteCiv(
     return;
   }
 
-  // Execute
-  final db = ref.read(databaseProvider);
-  if (db == null) return;
-  await db.civilizationDao.deleteCiv(civId);
-  if (context.mounted) {
+  // Execute — through the trash: a civ delete takes most of the DB with it,
+  // so it must be restorable (Réglages → Corbeille, or "Annuler").
+  final ok = await moveToTrash(context, table: 'civ_civilizations', id: civId);
+  if (ok && context.mounted) {
     context.go('/');
   }
 }
@@ -349,9 +349,7 @@ class _CivAliasesSectionState extends ConsumerState<_CivAliasesSection> {
   }
 
   Future<void> _delete(int aliasId) async {
-    final repo = ref.read(civAliasRepositoryProvider);
-    if (repo == null) return;
-    await repo.deleteAlias(aliasId);
+    await moveToTrash(context, table: 'civ_aliases', id: aliasId);
     ref.invalidate(civAliasesProvider(widget.civId));
   }
 

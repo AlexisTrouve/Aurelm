@@ -98,9 +98,4 @@ class NotesDao extends DatabaseAccessor<AurelmDatabase> with _$NotesDaoMixin {
       ),
     );
   }
-
-  /// Delete a note by id.
-  Future<void> deleteNote(int noteId) {
-    return (delete(notes)..where((n) => n.id.equals(noteId))).go();
-  }
 }

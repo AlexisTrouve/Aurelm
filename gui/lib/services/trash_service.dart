@@ -73,6 +73,23 @@ class TrashService {
         .toList();
   }
 
+  /// GM delete from the app: move row [id] of [table] to the trash
+  /// (POST /trash/delete). Returns (trashId, label). Throws with the bot's
+  /// message if refused, or if the bot is unreachable — the row is then
+  /// left untouched (never deleted without its copy).
+  Future<({int trashId, String label})> moveToTrash(String table, int id) async {
+    final resp = await http
+        .post(Uri.parse('$_baseUrl/trash/delete'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'table': table, 'id': id}))
+        .timeout(const Duration(seconds: 60));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200) {
+      throw Exception(data['error'] ?? 'erreur ${resp.statusCode}');
+    }
+    return (trashId: data['trash_id'] as int, label: data['label'] as String? ?? '');
+  }
+
   /// Restore [id]. Returns the restored item's label; throws
   /// [TrashRestoreException] with the bot's explanation on a refused restore.
   Future<String> restore(int id) async {

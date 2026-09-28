@@ -325,3 +325,69 @@ def test_trash_http_routes_list_and_restore(conn, tmp_path):
 
     resp = asyncio.run(server._trash_restore(SimpleNamespace(match_info={"trash_id": str(tid)})))
     assert resp.status == 409 and "déjà restauré" in json.loads(resp.body)["error"]
+
+
+# --------------------------------------------------------------------------- #
+# GM deletes from the app go through the trash too (POST /trash/delete)
+# --------------------------------------------------------------------------- #
+
+def _server_for(conn):
+    from bot.config import BotConfig
+    from bot.server import BotServer
+    db_path = conn.execute("PRAGMA database_list").fetchone()[2]
+    return BotServer(BotConfig(db_path=db_path))
+
+
+def _gm_delete(server, table, row_id):
+    import asyncio
+
+    class _Req:
+        async def json(self):
+            return {"table": table, "id": row_id}
+    resp = asyncio.run(server._trash_delete(_Req()))
+    return resp.status, json.loads(resp.body)
+
+
+@pytest.mark.parametrize("table,row_id,check_sql", [
+    ("notes", 500, "SELECT 1 FROM notes WHERE id = 500"),
+    ("entity_aliases", None, "SELECT 1 FROM entity_aliases WHERE alias = 'argile'"),
+    ("agent_memory", None, "SELECT 1 FROM agent_memory WHERE mem_key = 'k'"),
+])
+def test_gm_delete_goes_to_trash_and_restores(conn, table, row_id, check_sql):
+    conn.execute("INSERT INTO agent_memory (mem_key, description, content) VALUES ('k', 'd', 'c')")
+    conn.commit()
+    if row_id is None:
+        col = {"entity_aliases": "alias = 'argile'", "agent_memory": "mem_key = 'k'"}[table]
+        row_id = _one(conn, f"SELECT id FROM {table} WHERE {col}")[0]
+    server = _server_for(conn)
+    status, body = _gm_delete(server, table, row_id)
+    assert status == 200, body
+    assert _one(conn, check_sql) is None
+    item = _one(conn, "SELECT deleted_by, label FROM trash_items WHERE id = ?", body["trash_id"])
+    assert item[0] == "mj" and item[1] == body["label"]
+    _call(conn, "restoreData", trashId=body["trash_id"])
+    assert _one(conn, check_sql)
+
+
+def test_gm_civ_delete_keeps_raw_messages_restorable(conn):
+    """Deleting a civ also wipes its Discord raw messages (linked by channel,
+    no FK): they must be in the snapshot, or a restore loses the source text."""
+    conn.execute("UPDATE civ_civilizations SET discord_channel_id = '999' WHERE id = 1")
+    conn.execute("INSERT INTO turn_raw_messages (discord_message_id, discord_channel_id, author_id, "
+                 "author_name, content, timestamp) VALUES ('m1', '999', 'a', 'MJ', 'Tour 1', '2026-01-01')")
+    conn.commit()
+    server = _server_for(conn)
+    status, body = _gm_delete(server, "civ_civilizations", 1)
+    assert status == 200, body
+    assert _count(conn, "turn_raw_messages") == 0 and _count(conn, "entity_entities") == 0
+    assert "Confluence" in body["label"]
+    _call(conn, "restoreData", trashId=body["trash_id"])
+    assert _count(conn, "turn_raw_messages") == 1
+    assert _count(conn, "entity_entities") == 2 and _count(conn, "turn_turns") == 1
+
+
+def test_gm_delete_refuses_tables_outside_the_allow_list(conn):
+    server = _server_for(conn)
+    status, body = _gm_delete(server, "turn_turns", 10)
+    assert status == 400 and "notes" in body["error"]
+    assert _one(conn, "SELECT 1 FROM turn_turns WHERE id = 10")

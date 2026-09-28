@@ -332,11 +332,6 @@ class EntityDao extends DatabaseAccessor<AurelmDatabase>
     ));
   }
 
-  /// Remove an alias by its DB id (GM action).
-  Future<void> removeAlias(int aliasId) async {
-    await (delete(entityAliases)..where((t) => t.id.equals(aliasId))).go();
-  }
-
   /// Update the tags JSON array for an entity (GM action).
   Future<void> updateEntityTags(int entityId, List<String> tags) async {
     final encoded = jsonEncode(tags);

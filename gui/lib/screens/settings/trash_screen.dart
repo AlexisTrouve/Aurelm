@@ -3,7 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/trash_provider.dart';
 
-/// Corbeille — what the agent deleted on the GM's request, restorable in one click.
+/// Corbeille — every game-data delete (by the agent or by the GM in the app),
+/// restorable in one click.
 ///
 /// WHAT: lists the trash items still restorable (newest first) with what each
 /// delete took down with it, and a "Restaurer" button per item.
@@ -22,6 +23,8 @@ class TrashScreen extends ConsumerWidget {
     'note': 'Note',
     'civRelation': 'Relation entre civs',
     'civAlias': 'Alias de civ',
+    'civilization': 'Civilisation',
+    'memory': "Mémoire de l'agent",
   };
 
   static const _kindIcons = {
@@ -32,6 +35,8 @@ class TrashScreen extends ConsumerWidget {
     'note': Icons.sticky_note_2_outlined,
     'civRelation': Icons.handshake_outlined,
     'civAlias': Icons.flag_outlined,
+    'civilization': Icons.public,
+    'memory': Icons.psychology_outlined,
   };
 
   Future<void> _restore(BuildContext context, WidgetRef ref, TrashItem item) async {

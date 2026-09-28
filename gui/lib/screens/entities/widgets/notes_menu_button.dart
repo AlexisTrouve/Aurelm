@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../data/database.dart';
 import '../../../providers/notes_provider.dart';
 import '../../../widgets/common/floating_window.dart';
+import '../../../widgets/common/move_to_trash.dart';
 
 /// Which object a note is attached to.
 enum NoteAttachment { entity, subject, turn, civ }
@@ -358,7 +359,7 @@ class _NoteViewBodyState extends ConsumerState<_NoteViewBody> {
         title: const Text('Supprimer cette note ?'),
         content: Text(widget.note.title.isNotEmpty
             ? '"${widget.note.title}"'
-            : 'Cette note sera supprimée définitivement.'),
+            : 'Cette note partira à la corbeille (restaurable).'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dCtx).pop(false),
@@ -373,8 +374,10 @@ class _NoteViewBodyState extends ConsumerState<_NoteViewBody> {
       ),
     );
     if (confirmed == true) {
-      await deleteNote(ref, widget.note.id);
-      widget.onWindowClose();
+      if (!mounted) return;
+      if (await moveToTrash(context, table: 'notes', id: widget.note.id)) {
+        widget.onWindowClose();
+      }
     }
   }
 

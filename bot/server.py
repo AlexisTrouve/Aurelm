@@ -49,6 +49,7 @@ class BotServer:
         # Trash (corbeille) of agent deletes — list + restore for the Flutter screen
         self._app.router.add_get("/trash", self._trash_list)
         self._app.router.add_post("/trash/{trash_id}/restore", self._trash_restore)
+        self._app.router.add_post("/trash/delete", self._trash_delete)
         # Hot-reload DB path at runtime (Fix 3)
         self._app.router.add_post("/bot/reload-db", self._reload_db)
         # Reload config from disk (e.g. after Flutter saves gm_discord_ids)
@@ -1137,6 +1138,59 @@ class BotServer:
         conn = sqlite3.connect(self.config.db_path)
         try:
             return web.json_response({"items": trash.list_pending(conn, limit=200)})
+        finally:
+            conn.close()
+
+    # Tables the GM may delete from the app THROUGH the trash, with how to label
+    # the item and which rows outside the FK graph go with it. Anything else is
+    # refused: the app keeps its own direct deletes for UI-only data (map
+    # assets, favorites), which are not game data.
+    _GM_TRASH_TABLES = {
+        "notes": ("note", "SELECT 'Note #' || id || ' « ' || COALESCE(NULLIF(title, ''), '(sans titre)') || ' »' FROM notes WHERE id = ?"),
+        "entity_aliases": ("alias", "SELECT 'Alias « ' || a.alias || ' » de ' || e.canonical_name FROM entity_aliases a JOIN entity_entities e ON e.id = a.entity_id WHERE a.id = ?"),
+        "civ_aliases": ("civAlias", "SELECT 'Alias de civ « ' || a.alias_name || ' » (' || c.name || ')' FROM civ_aliases a JOIN civ_civilizations c ON c.id = a.civ_id WHERE a.id = ?"),
+        "civ_civilizations": ("civilization", "SELECT 'Civilisation « ' || name || ' » et toutes ses données' FROM civ_civilizations WHERE id = ?"),
+        "agent_memory": ("memory", "SELECT 'Mémoire « ' || mem_key || ' »' FROM agent_memory WHERE id = ?"),
+    }
+
+    async def _trash_delete(self, request: web.Request) -> web.Response:
+        """POST /trash/delete {table, id, reason?} — a GM delete from the app.
+
+        Same trash as the agent's deleteData (deleted_by = 'mj'), so the
+        Corbeille screen restores both. 200 {trash_id, label} | 400 | 404.
+        """
+        from . import trash
+        try:
+            body = await request.json()
+            table = str(body.get("table") or "")
+            row_id = int(body.get("id"))
+        except Exception:
+            return web.json_response({"error": "corps attendu : {table, id}"}, status=400)
+        spec = self._GM_TRASH_TABLES.get(table)
+        if spec is None:
+            return web.json_response({
+                "error": f"table non gérée par la corbeille : {table}. "
+                         f"Tables possibles : {', '.join(self._GM_TRASH_TABLES)}"}, status=400)
+        kind, label_sql = spec
+        conn = sqlite3.connect(self.config.db_path)
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            row = conn.execute(label_sql, (row_id,)).fetchone()
+            if row is None:
+                return web.json_response({"error": f"{table} #{row_id} introuvable"}, status=404)
+            extra = []
+            if table == "civ_civilizations":
+                # Raw Discord messages are linked by channel id, not by FK:
+                # the app used to delete them after the civ — keep them in the
+                # same trash item so a restore brings the source text back.
+                ch = conn.execute("SELECT discord_channel_id FROM civ_civilizations WHERE id = ?",
+                                  (row_id,)).fetchone()[0]
+                if ch:
+                    extra.append(("turn_raw_messages", {"discord_channel_id": ch}))
+            trash_id = trash.move_to_trash(
+                conn, kind=kind, label=row[0], table=table, where={"id": row_id},
+                reason=body.get("reason"), deleted_by="mj", extra=extra)
+            return web.json_response({"trash_id": trash_id, "label": row[0]})
         finally:
             conn.close()
 

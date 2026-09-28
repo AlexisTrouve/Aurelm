@@ -123,8 +123,3 @@ Future<void> toggleNotePinned(WidgetRef ref, int noteId, bool pinned) {
   return db.notesDao.togglePinned(noteId, pinned);
 }
 
-Future<void> deleteNote(WidgetRef ref, int noteId) {
-  final db = ref.read(databaseProvider);
-  if (db == null) throw StateError('No database');
-  return db.notesDao.deleteNote(noteId);
-}

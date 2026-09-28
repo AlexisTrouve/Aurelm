@@ -10,7 +10,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'package:aurelm_gui/data/repositories/agent_memory_repository.dart';
+import 'package:aurelm_gui/providers/agent_memory_provider.dart';
+import 'package:aurelm_gui/providers/database_provider.dart';
 import 'package:aurelm_gui/providers/trash_provider.dart';
+import 'package:aurelm_gui/screens/settings/agent_memory_screen.dart';
 import 'package:aurelm_gui/screens/settings/trash_screen.dart';
 import 'package:aurelm_gui/services/trash_service.dart';
 
@@ -22,6 +26,15 @@ class _FakeTrashService extends TrashService {
   /// Ids whose restore the "bot" refuses, with its message.
   final Map<int, String> refuse;
   final List<int> restored = [];
+  /// (table, id) of every GM delete the app routed through the trash.
+  final List<(String, int)> moved = [];
+
+  @override
+  Future<({int trashId, String label})> moveToTrash(String table, int id) async {
+    moved.add((table, id));
+    items.insert(0, _item(90 + moved.length, 'Mémoire « $table#$id »', kind: 'memory'));
+    return (trashId: 90 + moved.length, label: 'Mémoire « bronze »');
+  }
 
   @override
   Future<List<TrashItem>> listItems() async => List.of(items);
@@ -113,5 +126,41 @@ void main() {
     expect(find.byKey(const ValueKey('trash-item-4')), findsOneWidget,
         reason: 'a refused restore changes nothing');
     expect(find.textContaining('conflit'), findsOneWidget);
+  });
+
+  testWidgets('a GM delete in the app goes to the trash and "Annuler" restores it',
+      (tester) async {
+    final fake = _FakeTrashService([]);
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const mem = AgentMemory(
+      id: 42, memKey: 'bronze', description: 'd', content: 'Pas de bronze avant T20',
+      civId: null, civName: null, memType: 'fact', sourceTurn: null,
+      active: true, updatedAt: '2026-09-27',
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        trashServiceProvider.overrideWithValue(fake),
+        agentMemoryProvider.overrideWith((ref) async => [mem]),
+        databaseProvider.overrideWithValue(null), // no DB: nothing to refresh
+      ],
+      child: const MaterialApp(home: AgentMemoryScreen()),
+    ));
+    await _settle(tester);
+
+    await tester.tap(find.byTooltip('Supprimer'));
+    await _settle(tester);
+    expect(find.textContaining('corbeille'), findsOneWidget,
+        reason: 'the confirm dialog says it goes to the trash');
+    await tester.tap(find.widgetWithText(FilledButton, 'Supprimer'));
+    await _settle(tester);
+
+    expect(fake.moved, [('agent_memory', 42)],
+        reason: 'the delete must go through the trash, not a direct DELETE');
+    expect(find.byKey(const ValueKey('trash-moved-report')), findsOneWidget);
+
+    await tester.tap(find.text('Annuler'));
+    await _settle(tester);
+    expect(fake.restored, [91], reason: '"Annuler" restores the trash item');
   });
 }

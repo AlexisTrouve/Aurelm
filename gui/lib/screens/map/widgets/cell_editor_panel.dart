@@ -12,6 +12,7 @@ import '../../../providers/database_provider.dart';
 import '../../../providers/civilization_provider.dart';
 import '../../../providers/entity_provider.dart';
 import '../../../providers/subject_provider.dart';
+import '../../../widgets/common/move_to_trash.dart';
 
 const _terrainOptions = [
   'plain', 'forest', 'hills', 'mountain',
@@ -761,10 +762,8 @@ class _CellNotesSection extends ConsumerWidget {
               children: notesList
                   .map((n) => _NoteTile(
                         note: n,
-                        onDelete: () {
-                          final db = ref.read(databaseProvider);
-                          db?.mapDao.deleteCellNote(n.id);
-                        },
+                        onDelete: () =>
+                            moveToTrash(context, table: 'notes', id: n.id),
                       ))
                   .toList(),
             );

@@ -126,7 +126,7 @@ class SettingsScreen extends ConsumerWidget {
               leading: const Icon(Icons.restore_from_trash_outlined),
               title: const Text('Corbeille'),
               subtitle: const Text(
-                  "Ce que l'agent a supprimé à ta demande — restaurable en un clic"),
+                  "Tout ce qui a été supprimé (par toi ou l'agent) — restaurable en un clic"),
               trailing: const Icon(Icons.chevron_right, size: 18),
               onTap: () => context.push('/trash'),
             ),

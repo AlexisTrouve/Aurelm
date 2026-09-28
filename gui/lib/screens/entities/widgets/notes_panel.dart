@@ -5,6 +5,7 @@ import '../../../data/database.dart';
 import '../../../providers/notes_provider.dart';
 import '../../../widgets/common/section_header.dart';
 import 'notes_menu_button.dart' show NoteAttachment;
+import '../../../widgets/common/move_to_trash.dart';
 
 /// Reusable notes panel — shows a list of GM notes for an entity/subject/turn,
 /// with add, edit (inline), and remove (confirmation popup) support.
@@ -123,7 +124,7 @@ class _NotesPanelContentState extends ConsumerState<_NotesPanelContent> {
       builder: (ctx) => AlertDialog(
         title: const Text('Supprimer cette note ?'),
         content: Text(
-          note.title.isNotEmpty ? '"${note.title}"' : 'Cette note sera supprimée définitivement.',
+          note.title.isNotEmpty ? '"${note.title}"' : 'Cette note partira à la corbeille (restaurable).',
         ),
         actions: [
           TextButton(
@@ -139,8 +140,9 @@ class _NotesPanelContentState extends ConsumerState<_NotesPanelContent> {
       ),
     );
     if (confirmed == true) {
-      await deleteNote(ref, note.id);
-      if (mounted) {
+      if (!context.mounted) return;
+      final ok = await moveToTrash(context, table: 'notes', id: note.id);
+      if (ok && mounted) {
         setState(() {
           if (_expandedNoteId == note.id) _expandedNoteId = null;
           if (_editingNoteId == note.id) _editingNoteId = null;

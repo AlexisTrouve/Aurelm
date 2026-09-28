@@ -442,9 +442,4 @@ class MapDao extends DatabaseAccessor<AurelmDatabase> with _$MapDaoMixin {
       updatedAt: Value(now),
     ));
   }
-
-  /// Delete a cell note by its id.
-  Future<void> deleteCellNote(int noteId) {
-    return (delete(notes)..where((n) => n.id.equals(noteId))).go();
-  }
 }

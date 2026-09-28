@@ -22,6 +22,7 @@ import 'widgets/relation_list.dart';
 import 'widgets/mention_timeline.dart';
 import '../../models/entity_with_details.dart';
 import '../../widgets/common/gm_lock_toggle.dart';
+import '../../widgets/common/move_to_trash.dart';
 
 class EntityDetailScreen extends ConsumerStatefulWidget {
   final int entityId;
@@ -610,7 +611,7 @@ class _EntityDetailScreenState extends ConsumerState<EntityDetailScreen> {
                       tooltip: 'Supprimer cet alias',
                       color: Colors.red,
                       onPressed: () async {
-                        await db.entityDao.removeAlias(a.id);
+                        await moveToTrash(context, table: 'entity_aliases', id: a.id);
                       },
                     ),
                   ],

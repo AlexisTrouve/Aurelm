@@ -124,11 +124,4 @@ class AgentMemoryRepository {
       [active ? 1 : 0, DateTime.now().toIso8601String(), id],
     );
   }
-
-  /// Permanently remove a memory (the GM discarding it for good).
-  Future<void> delete(int id) async {
-    final db = _db;
-    if (db == null) return;
-    await db.customStatement('DELETE FROM agent_memory WHERE id = ?', [id]);
-  }
 }

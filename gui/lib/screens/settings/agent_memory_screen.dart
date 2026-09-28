@@ -5,6 +5,7 @@ import '../../data/repositories/agent_memory_repository.dart';
 import '../../providers/agent_memory_provider.dart';
 import '../../widgets/common/empty_state.dart';
 import '../../widgets/common/loading_indicator.dart';
+import '../../widgets/common/move_to_trash.dart';
 
 /// GM review surface for the agent's self-authored memories (migration 039).
 ///
@@ -162,7 +163,7 @@ class _MemoryCard extends ConsumerWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Supprimer cette mémoire ?'),
-        content: Text('« ${memory.memKey} » sera définitivement supprimée.'),
+        content: Text('« ${memory.memKey} » partira à la corbeille (restaurable).'),
         actions: [
           TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
@@ -176,9 +177,8 @@ class _MemoryCard extends ConsumerWidget {
       ),
     );
     if (confirmed == true) {
-      final repo = ref.read(agentMemoryRepositoryProvider);
-      if (repo == null) return;
-      await repo.delete(memory.id);
+      if (!context.mounted) return;
+      await moveToTrash(context, table: 'agent_memory', id: memory.id);
       ref.invalidate(agentMemoryProvider);
     }
   }
